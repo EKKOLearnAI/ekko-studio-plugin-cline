@@ -1,10 +1,11 @@
+import { terminalAccount } from './sdk/harness/agent-account.mjs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Acp, AcpError } from './acp.mjs'
 import { childEnvironment, configArgs, loginCommand, nativeConfigDir } from './engine.mjs'
 import { managedEngine } from './managed-engine.mjs'
-import { nativeConfiguration } from './native-config.mjs'
+import { nativeConfiguration, nativeFiles } from './native-config.mjs'
 import { createScopedConfig, scopedProtocols, scopedProvider } from './scoped.mjs'
 import { registerRpc } from './sdk/harness/contracts.mjs'
 import manifest from './plugin.json' with { type: 'json' }
@@ -402,6 +403,24 @@ export function apply(ctx) {
     agentApiVersion: 1,
     getStatus: run => manager.status(run.signal),
     management: {
+      async getAccount(run) {
+        checkOwner(run)
+        const engine = await getEngine()
+        if (!engine) return terminalAccount()
+        const catalog = await listModels(run, () => engine)
+        return terminalAccount(loginCommand(engine), catalog.status === 'ready' || catalog.status === 'empty')
+      },
+      async getQuota(run) {
+        checkOwner(run)
+        let provider = process.env.CLINE_PROVIDER?.trim()
+        if (!provider) {
+          const file = nativeFiles(nativeConfigDir()).providersFile
+          try { provider = JSON.parse(await readFile(file, 'utf8')).lastUsedProvider || 'cline' }
+          catch (error) { if (error.code !== 'ENOENT') return { windows: [] }; provider = 'cline' }
+        }
+        if (provider === 'cline-pass') return { windows: [], dashboardUrl: 'https://app.cline.bot/dashboard/subscription?personal=true' }
+        return provider === 'cline' ? { windows: [], dashboardUrl: 'https://app.cline.bot/dashboard' } : { windows: [] }
+      },
       settings(run) { checkOwner(run); return { viewId: 'skills' } },
       checkUpdate(run) { checkOwner(run); return manager.checkUpdate(run) },
       upgrade(input, run) { checkOwner(run); return manager.upgrade(input, run) },

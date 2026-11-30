@@ -1,3 +1,4 @@
+import { terminalCommand } from './sdk/harness/agent-account.mjs'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, readFile, realpath, stat } from 'node:fs/promises'
@@ -36,8 +37,8 @@ export function nativeConfigDir() {
 export function loginCommand(engine) {
   if (!engine) return ''
   const args = [engine.command, ...engine.prefix, ...configArgs(), 'auth']
-  if (process.platform === 'win32') return '& ' + args.map(arg => "'" + arg.replaceAll("'", "''") + "'").join(' ')
-  return args.map(arg => "'" + arg.replaceAll("'", "'\"'\"'") + "'").join(' ')
+  const env = engine.prefix.length && process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}
+  return terminalCommand(args, env)
 }
 
 async function accessible(file) {

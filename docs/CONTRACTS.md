@@ -24,3 +24,7 @@ The manifest ID and local Agent ID are both `cline`. The backend registers Agent
 - Native stderr and JSON-RPC error data are kept out of Studio logs and approval messages. Cline maintains its own normal logs in the configured directory.
 
 The Agent advertises single chat and streaming. Native conversation resume remains disabled.
+
+## Agent management account and usage
+
+The selected Cline provider must accept an ACP session. Login opens native auth with the configured data directory. Cline-hosted billing is available in the Cline dashboard; BYOK billing stays with the selected provider. Management checks the activating Studio account and Profile before probing the native engine. The SDK validates the account and quota projections. Credentials and raw CLI diagnostics stay outside the response.
