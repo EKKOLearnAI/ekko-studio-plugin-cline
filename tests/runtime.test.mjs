@@ -169,3 +169,19 @@ test('cancels the native prompt for the active Studio turn', async t => {
   await pending
   assert.match(await readFile(join(run.ctx.paths.workspaceDir, 'cancel-received'), 'utf8'), /^fixture-/)
 })
+
+test('detects native account separately from the hosted billing provider', async t => {
+  const root = await useFixture(t)
+  const management = agent(root).management
+  const run = { identity: owner, signal: new AbortController().signal, lifecycle }
+  const account = await management.getAccount(run)
+  assert.equal(account.signedIn, true)
+  assert.match(account.terminalCommand, /auth/)
+  const before = process.env.CLINE_PROVIDER
+  t.after(() => before === undefined ? delete process.env.CLINE_PROVIDER : process.env.CLINE_PROVIDER = before)
+  process.env.CLINE_PROVIDER = 'cline-pass'
+  assert.match((await management.getQuota(run)).dashboardUrl, /dashboard\/subscription/)
+  process.env.CLINE_PROVIDER = 'custom'
+  assert.deepEqual(await management.getQuota(run), { windows: [] })
+  await assert.rejects(management.getAccount({ ...run, identity: { ...owner, profile: 'other' } }))
+})

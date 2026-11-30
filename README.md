@@ -2,6 +2,8 @@
 
 Cline registers as `plugin:cline/cline`. It supports streaming single chat in **global** and **scoped** mode.
 
+Agent management provides **Sign in** and **Usage** with a telemetry-capable Studio host. The selected Cline provider must accept an ACP session. Login opens native auth with the configured data directory. Cline-hosted billing is available in the Cline dashboard; BYOK billing stays with the selected provider.
+
 ## Setup
 
 1. Install or update this [plugin repository](https://github.com/EKKOLearnAI/ekko-studio-plugin-cline) in Studio’s Plugin Center and enable it.
