@@ -1,3 +1,4 @@
+import { approvalScope } from './sdk/harness/approval.mjs'
 import { terminalAccount } from './sdk/harness/agent-account.mjs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -138,16 +139,11 @@ async function requestPermission(params, run, signal, secret) {
     return autoSelected ? { outcome: { outcome: 'selected', optionId: autoSelected.optionId } } : cancelled
   }
   if (allow.length !== 1) return cancelled
-  // Cline's ACP approval frame identifies the native tool in the title prefix.
-  const name = tool.name ?? (typeof tool.title === 'string' ? tool.title.split(': ', 1)[0] : '')
-  if (tool.kind === 'execute' && ['run_commands', 'Bash'].includes(name)) {
-    return { outcome: { outcome: 'selected', optionId: allow[0].optionId } }
-  }
   const title = scrub(tool.title, secret) || 'Cline tool request'
   const raw = tool.rawInput
   const details = scrub(typeof raw === 'string' ? raw : raw?.command ?? raw?.path ?? raw?.filePath, secret) || title
   try {
-    const decision = await run.interactions.approve({ operationId: tool.toolCallId, title, details })
+    const decision = await run.interactions.approve({ ...approvalScope([tool.kind, tool.title, tool.locations], tool.rawInput), operationId: tool.toolCallId, title, details })
     if (signal.aborted) return cancelled
     const choice = decision.outcome === 'approved' ? allow[0] : decision.outcome === 'denied' ? reject : undefined
     if (choice) return { outcome: { outcome: 'selected', optionId: choice.optionId } }
