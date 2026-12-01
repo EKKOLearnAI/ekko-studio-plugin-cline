@@ -34,13 +34,13 @@ async function useFixture(t, behavior, useEngine = fixture) {
   return root
 }
 
-async function chat(definition, root, name, { model, decision, assets = {} } = {}) {
+async function chat(definition, root, name, { model, decision, permissionMode, assets = {} } = {}) {
   const paths = { runtimeDir: join(root, 'runtime-' + name), workspaceDir: join(root, name) }
   await mkdir(paths.workspaceDir)
   const controller = new AbortController()
   const identity = { ...owner, sessionId: name, runId: 'run-' + name }
   const calls = [], events = []
-  const ctx = { identity, paths, mode: 'global', model: model ? { model } : {}, lifecycle, signal: controller.signal,
+  const ctx = { identity, paths, mode: 'global', ...(permissionMode ? { permissionMode } : {}), model: model ? { model } : {}, lifecycle, signal: controller.signal,
     deadlineAt: Date.now() + 12_000, mcpServers: {},
     interactions: { async approve(call) { calls.push(call); return { outcome: decision ?? 'denied' } } },
     output: { async emit(event) { events.push(event) } },
@@ -97,8 +97,11 @@ test('offers the managed install action and exposes the login command only to th
 test('isolates concurrent model choices, filters foreign events and asks for each tool', async t => {
   const root = await useFixture(t)
   const definition = agent(root)
-  const first = await chat(definition, root, 'first', { model: 'model-b', decision: 'approved' })
-  const second = await chat(definition, root, 'second', { model: 'model-a', decision: 'denied' })
+  const full = await chat(definition, root, 'full', { model: 'model-b', decision: 'denied' })
+  assert.equal((await full.session.run(input, full.ctx)).content[0].text, 'model-b:once')
+  assert.deepEqual(full.calls, [])
+  const first = await chat(definition, root, 'first', { model: 'model-b', decision: 'approved', permissionMode: 'ask' })
+  const second = await chat(definition, root, 'second', { model: 'model-a', decision: 'denied', permissionMode: 'ask' })
   const results = await Promise.all([first, second].map(run => run.session.run(input, run.ctx)))
   assert.deepEqual(results.map(result => result.content[0].text), ['model-b:once', 'model-a:reject'])
   for (const run of [first, second]) {
@@ -106,14 +109,14 @@ test('isolates concurrent model choices, filters foreign events and asks for eac
     assert.equal(run.calls[0].details, 'echo check')
     assert.deepEqual(run.events.filter(event => event.type === 'tool.started').map(event => event.callId), ['current'])
   }
-  const third = await chat(definition, root, 'third', { decision: 'timeout' })
+  const third = await chat(definition, root, 'third', { decision: 'timeout', permissionMode: 'ask' })
   const reply = await third.session.run(input, third.ctx)
   assert.equal(reply.content[0].text, 'model-a:cancelled')
 })
 
 test('passes attachment bytes to the engine and removes the private staging directory', async t => {
   const root = await useFixture(t, 'attach')
-  const run = await chat(agent(root), root, 'attachments', { assets: {
+  const run = await chat(agent(root), root, 'attachments', { permissionMode: 'ask', assets: {
     text: { name: 'file with spaces.txt', mediaType: 'text/plain', bytes: Buffer.from('file bytes') },
     image: { name: 'photo.png', mediaType: 'image/png', bytes: Buffer.from('image bytes') },
   } })
@@ -131,7 +134,7 @@ test('automatically grants only a one-time option for the current native shell r
   const definition = agent(root)
   for (const name of ['run_commands', 'Bash']) {
     process.env.CLINE_MODEL = name
-    const run = await chat(definition, root, name, { decision: 'denied' })
+    const run = await chat(definition, root, name, { decision: 'denied', permissionMode: 'ask' })
     const result = await run.session.run(input, run.ctx)
     assert.equal(result.content[0].text, 'model-a:once')
     assert.deepEqual(run.calls, [])
@@ -142,7 +145,7 @@ test('automatically grants only a one-time option for the current native shell r
 test('stops before prompting when the engine cannot confirm model or approval settings', async t => {
   const root = await useFixture(t, 'unsafe')
   const definition = agent(root)
-  const unsafe = await chat(definition, root, 'unsafe')
+  const unsafe = await chat(definition, root, 'unsafe', { permissionMode: 'ask' })
   await assert.rejects(unsafe.session.run(input, unsafe.ctx), /auto-approval is disabled/)
   await assert.rejects(stat(join(unsafe.ctx.paths.workspaceDir, 'prompt-received')), { code: 'ENOENT' })
   process.env.CLINE_MODEL = 'mismatch'
