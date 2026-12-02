@@ -4,7 +4,8 @@ import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
 if (args.includes('--version')) { console.log('3.0.75'); process.exit(0) }
-if (args.slice(0, 3).join(' ') !== '--acp --auto-approve false') process.exit(2)
+if (args[0] !== '--acp' || args[1] !== '--auto-approve' || !['true', 'false'].includes(args[2])) process.exit(2)
+const autoApproveArg = args[2] === 'true'
 
 const work = process.cwd()
 const behavior = process.env.CLINE_MODEL
@@ -15,7 +16,7 @@ const models = ['model-a', 'model-b'].map(modelId => ({ modelId, name: modelId.t
 const controls = () => ({ configOptions: [
   { id: 'provider', currentValue: 'fixture-provider' },
   { id: 'model', currentValue: model },
-  { id: 'auto_approve', currentValue: behavior === 'unsafe' },
+  { id: 'auto_approve', currentValue: behavior === 'unsafe' ? !autoApproveArg : autoApproveArg },
 ] })
 const send = frame => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
 const respond = (id, result) => send({ id, result })

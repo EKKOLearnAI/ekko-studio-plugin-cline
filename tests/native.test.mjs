@@ -107,7 +107,7 @@ test('official Cline routes concurrent model choices and honors Studio allow and
     await mkdir(workspaceDir)
     const ctx = {
       identity: { ...owner, sessionId: 'session-' + index, runId: 'run-' + index }, lifecycle,
-      model: { model }, mode: 'global', paths: { workspaceDir, runtimeDir }, signal, deadlineAt: Date.now() + 25_000,
+      model: { model }, mode: 'global', permissionMode: 'ask', paths: { workspaceDir, runtimeDir }, signal, deadlineAt: Date.now() + 25_000,
       output: { async emit() {} },
       interactions: { async approve(tool) { approvals[index].push(tool); return { outcome: index === 0 ? 'approved' : 'denied' } } },
       attachments: {
@@ -119,7 +119,8 @@ test('official Cline routes concurrent model choices and honors Studio allow and
       input: [{ type: 'text', text: 'Read the attachment and reply.' }, { type: 'file', assetId: 'attachment' }],
       history: [], instructions: [], options: {},
     }, ctx)
-    assert.equal((await readFile(join(workspaceDir, commandProof), 'utf8')).trim(), commandText)
+    if (index === 0) assert.equal((await readFile(join(workspaceDir, commandProof), 'utf8')).trim(), commandText)
+    else await assert.rejects(readFile(join(workspaceDir, commandProof)), { code: 'ENOENT' })
     assert.deepEqual(await readdir(runtimeDir), [])
     assert.deepEqual(answer.usage, { inputTokens: 102, outputTokens: 36, cacheReadTokens: 18, isEstimated: false })
     return answer.content[0].text
@@ -127,7 +128,7 @@ test('official Cline routes concurrent model choices and honors Studio allow and
   assert.deepEqual(errors, [])
   assert.deepEqual(answers, picks.map(model => 'loopback ' + model))
   assert.deepEqual(picks.map(model => callCounts.get(model)), [3, 3])
-  assert.deepEqual(approvals.map(list => list.length), [1, 1])
+  assert.deepEqual(approvals.map(list => list.length), [2, 2])
   assert.deepEqual(picks.map(model => results.get(model)), [true, false])
   assert.equal(await readFile(providerFile, 'utf8'), settings)
 })

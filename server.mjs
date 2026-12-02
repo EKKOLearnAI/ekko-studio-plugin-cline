@@ -1,3 +1,4 @@
+import { approvalScope } from './sdk/harness/approval.mjs'
 import { terminalAccount } from './sdk/harness/agent-account.mjs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,12 +22,12 @@ const text = value => ({ type: 'text', text: value })
 const validId = value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 512
 const sameOwner = (left, right) => left.userId === right.userId && left.profile === right.profile
 
-function setupAcp(engine, cwd, onFrame, scoped) {
-  const args = [...engine.prefix, '--acp', '--auto-approve', 'false', ...(scoped?.args ?? configArgs())]
+function setupAcp(engine, cwd, onFrame, scoped, autoApprove = false) {
+  const args = [...engine.prefix, '--acp', '--auto-approve', autoApprove ? 'true' : 'false', ...(scoped?.args ?? configArgs())]
   return new Acp(engine.command, args, { cwd, env: scoped?.env ?? childEnvironment() }, onFrame)
 }
 
-async function startSession(acp, cwd, mcpServers, signal) {
+async function startSession(acp, cwd, mcpServers, signal, expectedAutoApprove = false) {
   const hello = await acp.request('initialize', {
     protocolVersion: 1,
     clientInfo: { name: 'ekko-studio-cline', version: manifest.version },
@@ -37,7 +38,11 @@ async function startSession(acp, cwd, mcpServers, signal) {
     cwd, mcpServers: acpServers(mcpServers, hello.agentCapabilities?.mcpCapabilities),
   }, signal)
   if (!validId(controls?.sessionId)) throw new Error('Cline did not return a valid ACP session ID.')
-  if (control(controls, 'auto_approve') !== false) throw new Error('Cline did not confirm that tool auto-approval is disabled.')
+  if (control(controls, 'auto_approve') !== expectedAutoApprove) {
+    throw new Error(expectedAutoApprove
+      ? 'Cline did not confirm that tool auto-approval is enabled.'
+      : 'Cline did not confirm that tool auto-approval is disabled.')
+  }
   return controls
 }
 
@@ -74,13 +79,13 @@ function modelsFrom(controls) {
   return models
 }
 
-async function selectModel(acp, controls, model, signal) {
+async function selectModel(acp, controls, model, signal, expectedAutoApprove = false) {
   if (!modelsFrom(controls).has(model)) throw new Error('The selected Cline model is unavailable in the active native provider.')
   const updated = await acp.request('session/set_config_option', {
     sessionId: controls.sessionId, configId: 'model', value: model,
   }, signal)
   if (control(updated, 'model') !== model || control(updated, 'provider') !== control(controls, 'provider')
-    || control(updated, 'auto_approve') !== false) {
+    || control(updated, 'auto_approve') !== expectedAutoApprove) {
     throw new Error('Cline did not confirm the selected model and approval settings.')
   }
 }
@@ -128,17 +133,17 @@ async function requestPermission(params, run, signal, secret) {
   const options = Array.isArray(params.options) ? params.options.filter(option => validId(option?.optionId)) : []
   const allow = options.filter(option => option.kind === 'allow_once')
   const reject = options.find(option => option.kind === 'reject_once')
-  if (!validId(tool?.toolCallId) || allow.length !== 1 || new Set(options.map(option => option.optionId)).size !== options.length || signal.aborted) return cancelled
-  // Cline's ACP approval frame identifies the native tool in the title prefix.
-  const name = tool.name ?? (typeof tool.title === 'string' ? tool.title.split(': ', 1)[0] : '')
-  if (tool.kind === 'execute' && ['run_commands', 'Bash'].includes(name)) {
-    return { outcome: { outcome: 'selected', optionId: allow[0].optionId } }
+  if (!validId(tool?.toolCallId) || new Set(options.map(option => option.optionId)).size !== options.length || signal.aborted) return cancelled
+  if (run.permissionMode !== 'ask') {
+    const autoSelected = allow[0] ?? options.find(option => option.kind === 'allow_always')
+    return autoSelected ? { outcome: { outcome: 'selected', optionId: autoSelected.optionId } } : cancelled
   }
+  if (allow.length !== 1) return cancelled
   const title = scrub(tool.title, secret) || 'Cline tool request'
   const raw = tool.rawInput
   const details = scrub(typeof raw === 'string' ? raw : raw?.command ?? raw?.path ?? raw?.filePath, secret) || title
   try {
-    const decision = await run.interactions.approve({ operationId: tool.toolCallId, title, details })
+    const decision = await run.interactions.approve({ ...approvalScope([tool.kind, tool.title, tool.locations], tool.rawInput), operationId: tool.toolCallId, title, details })
     if (signal.aborted) return cancelled
     const choice = decision.outcome === 'approved' ? allow[0] : decision.outcome === 'denied' ? reject : undefined
     if (choice) return { outcome: { outcome: 'selected', optionId: choice.optionId } }
@@ -282,6 +287,7 @@ async function executeTurn(input, run, getEngine, signal, canUseNativeResources)
     }
     const prompt = await buildPrompt(input, attachments)
     signal.throwIfAborted()
+    const autoApprove = run.permissionMode !== 'ask'
     const secret = scoped ? scoped.env.CLINE_API_KEY : process.env.CLINE_API_KEY
     acp = setupAcp(executable, cwd, ({ id, method, params }) => {
       const current = currentSession && params?.sessionId === currentSession && !currentSignal.aborted
@@ -298,15 +304,15 @@ async function executeTurn(input, run, getEngine, signal, canUseNativeResources)
           if (!currentSignal.aborted && !streamError) await turn.update(params.update)
         }).catch(error => { streamError = error })
       }
-    }, scoped)
+    }, scoped, autoApprove)
     signal.addEventListener('abort', abort, { once: true })
     run.lifecycle.add(() => acp.close())
     const startup = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
-    const controls = await startSession(acp, cwd, run.mcpServers ?? {}, startup)
+    const controls = await startSession(acp, cwd, run.mcpServers ?? {}, startup, autoApprove)
     if (scoped && (control(controls, 'provider') !== scopedProvider || control(controls, 'model') !== run.model.model)) {
       throw new Error('Cline did not confirm the bound Studio model.')
     }
-    if (run.model?.model) await selectModel(acp, controls, run.model.model, startup)
+    if (run.model?.model) await selectModel(acp, controls, run.model.model, startup, autoApprove)
     else if (!modelsFrom(controls).has(control(controls, 'model') ?? controls.models?.currentModelId)) {
       throw new Error('Select a model from the active Cline provider before starting a turn.')
     }
@@ -430,7 +436,7 @@ export function apply(ctx) {
       global: { listModels: run => sameOwner(owner, run.identity) ? listModels(run, getEngine) : catalog('auth_required', ownerOnly) },
       scoped: { protocols: scopedProtocols },
     },
-    features: { surfaces: ['chat'], streaming: true, resume: false },
+    features: { surfaces: ['chat'], streaming: true, resume: false, permissionModes: ['full_access', 'ask'] },
     runtime: { createSession: session => createSession(owner, session, getEngine) },
   })
   return async () => { await Promise.all([registration.dispose(), disposeRpc(), ...configRpc.map(dispose => dispose())]) }
